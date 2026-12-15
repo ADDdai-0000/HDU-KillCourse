@@ -79,7 +79,8 @@
     <h1>HDU-KillCourse 配置编辑</h1>
 
     <div class="container">
-        <form id="configForm">
+        <form id="configForm" autocomplete="off" onsubmit="return false">
+            <p>已保存的密码和 Cookie 不会显示。同一账号留空可沿用密码，切换账号请重新填写。关闭 Cookie 登录会清除保存的 Cookie。</p>
             <div class="form-group" style="display: flex; align-items: center; justify-content: space-between;">
                 <h1 style="margin: 0;">CAS 登录 (数字杭电账号)</h1>
                 <label for="casPriority" style="margin: 0;">
@@ -90,11 +91,11 @@
             <div class="form-group" id="casLoginGroup" style="display: block;">
                 <div class="form-group">
                     <label for="casUsername">CAS 登录账号</label>
-                    <input type="text" id="casUsername" name="casUsername" value="2201xxxx">
+                    <input type="text" id="casUsername" name="casUsername" value="">
                 </div>
                 <div class="form-group">
                     <label for="casPassword">CAS 登录密码</label>
-                    <input type="text" id="casPassword" name="casPassword" value="xxxxxxxx">
+                    <input type="password" id="casPassword" name="casPassword" autocomplete="new-password" placeholder="留空沿用已保存的值">
                 </div>
             </div>
             <div class="form-group">
@@ -116,11 +117,11 @@
                 </div>
                 <div class="form-group">
                     <label for="newjwUsername">NewJW 登录账号</label>
-                    <input type="text" id="newjwUsername" name="newjwUsername" value="2201xxxx">
+                    <input type="text" id="newjwUsername" name="newjwUsername" value="">
                 </div>
                 <div class="form-group">
                     <label for="newjwPassword">NewJW 登录密码</label>
-                    <input type="text" id="newjwPassword" name="newjwPassword" value="xxxxxxxx">
+                    <input type="password" id="newjwPassword" name="newjwPassword" autocomplete="new-password" placeholder="留空沿用已保存的值">
                 </div>
 
                 <hr style="border: 1px solid #ccc; margin: 20px 0;">
@@ -137,11 +138,11 @@
             <div class="form-group" id="cookiesGroup" style="display: block;">
                 <div class="form-group">
                     <label for="JSESSIONID">JSESSIONID</label>
-                    <input type="text" id="JSESSIONID" name="JSESSIONID" value="">
+                    <input type="password" id="JSESSIONID" name="JSESSIONID" autocomplete="new-password" placeholder="留空沿用已保存的值">
                 </div>
                 <div class="form-group">
                     <label for="route">Route</label>
-                    <input type="text" id="route" name="route" value="">
+                    <input type="password" id="route" name="route" autocomplete="new-password" placeholder="留空沿用已保存的值">
                 </div>
             </div>
 
@@ -228,8 +229,8 @@
                         <input type="text" id="smtpUsername" name="smtpUsername" value="...@qq.com">
                     </div>
                     <div class="form-group">
-                        <label for="smtpPassword">SMTP 密码</label>
-                        <input type="text" id="smtpPassword" name="smtpPassword" value="xxxxxxxx">
+                        <label for="smtpPassword">SMTP 授权码（TLS 465）</label>
+                        <input type="password" id="smtpPassword" name="smtpPassword" autocomplete="new-password" placeholder="留空沿用已保存的值">
                     </div>
                     <div class="form-group">
                         <label for="smtpTo">发送目标邮箱</label>
@@ -250,7 +251,7 @@
                 <hr style="border: 1px solid #ccc; margin: 20px 0;">
             </div>
 
-            <button type="button" onclick="submitConfig()">保存配置</button>
+            <button type="button" id="saveConfig" disabled onclick="submitConfig()">保存配置</button>
         </form>
     </div>
     <div class="footer">
@@ -258,6 +259,11 @@
     </div>
 
     <script>
+        const access = location.hash.slice(1);
+        history.replaceState(null, '', '/');
+        const headers = {'Authorization': 'Bearer ' + access, 'Content-Type': 'application/json'};
+        const saveButton = document.querySelector('#saveConfig');
+        saveButton.disabled = true;
         // 课程设置  添加行课程
         function addCourseRow() {
             const courseContainer = document.getElementById('courseContainer');
@@ -414,14 +420,12 @@
 
             fetch('/saveConfig', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
+                headers,
                 body: JSON.stringify(config)
             })
             .then(response => {
                 if (response.ok) {
-                    alert('配置文件保存成功！');
+                    document.body.textContent = '配置已加密保存。请关闭此页，回到终端确认是否登录。';
                 } else {
                     response.text().then(msg => {
                         alert(msg || '保存失败！');
@@ -438,9 +442,7 @@
         window.onload = function () {
             fetch('/getConfig', {
                 method: 'GET',
-                headers: {
-                    'Content-Type': 'application/json'
-                }
+                headers
             })
             .then(response => {
                 if (!response.ok) {
@@ -451,6 +453,7 @@
                 return response.json();
             })
             .then(config => {
+                saveButton.disabled = false;
                 // 填充 CAS 登录数据
                 document.getElementById('casUsername').value = config.cas_login.username || '';
                 document.getElementById('casPassword').value = config.cas_login.password || '';
@@ -482,7 +485,7 @@
                     newRow.className = 'course-row';
                     newRow.style = 'display: flex; align-items: center; margin-bottom: 10px;';
                     newRow.innerHTML = `
-                        <input type="text" class="course-input" value="${courseId}" style="flex: 1; margin-right: 10px;">
+                        <input type="text" class="course-input"  style="flex: 1; margin-right: 10px;">
                         <label style="margin-right: 10px;">
                             <input type="checkbox" class="course-checkbox" ${enabled === "1" ? 'checked' : ''}>
                             打勾为选课,反之退课
@@ -491,8 +494,10 @@
                         <button type="button" class="course-sort-button move-down" onclick="moveCourseRow(this, 1)" title="下移" aria-label="下移课程">↓</button>
                         <button type="button" onclick="deleteCourseRow(this)" style="padding: 5px 10px; font-size: 14px; width: auto;">删除</button>
                     `;
+                    newRow.querySelector('.course-input').value = courseId;
                     courseContainer.appendChild(newRow);
                 });
+                if (!courseContainer.children.length) addCourseRow();
                 updateCourseSortButtons();
 
                 // 填充蹲课设置数据
@@ -517,7 +522,7 @@
             })
             .catch(error => {
                 console.error('获取配置失败:', error);
-                alert('获取配置失败:', error || '网络错误，请稍后再试！');
+                document.body.textContent = '无法打开配置。请使用本次终端显示的完整链接。';
             });
         };
 

@@ -12,10 +12,10 @@ func SendEmail(host string, username string, password string, to string, subject
 	m.SetHeader("Subject", subject)
 	m.SetBody("text/plain", body)
 
-	d := gomail.NewDialer(host, 25, username, password)
+	d := gomail.NewDialer(host, 465, username, password)
 
-	// 关闭ssl
-	d.TLSConfig = &tls.Config{InsecureSkipVerify: true}
+	d.SSL = true
+	d.TLSConfig = &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
 
 	// 发送邮件
 	if err := d.DialAndSend(m); err != nil {

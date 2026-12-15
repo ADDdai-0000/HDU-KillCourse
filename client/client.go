@@ -1,7 +1,7 @@
 package client
 
 import (
-	"fmt"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/cr4n5/HDU-KillCourse/config"
-	"github.com/cr4n5/HDU-KillCourse/log"
+
 	"github.com/cr4n5/HDU-KillCourse/vars"
 )
 
@@ -47,6 +47,12 @@ func NewClient(cfg *config.Config) *Client {
 	return &Client{
 		client: &http.Client{
 			Jar: jar,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if req.URL.Scheme != "https" || len(via) >= 10 {
+					return errors.New("拒绝非 HTTPS 或过多重定向")
+				}
+				return nil
+			},
 		},
 		UserAgent: userAgent,
 	}
@@ -64,24 +70,18 @@ func (c *Client) Get(url string, headers map[string]string) ([]byte, int, error)
 		req.Header.Set(key, value)
 	}
 
+	if req.URL.Scheme != "https" {
+		return nil, 0, errors.New("只允许 HTTPS 请求")
+	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, errors.New("HTTPS 请求失败，请检查网络、证书或重定向")
 	}
 	defer resp.Body.Close()
 
 	result, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, 0, err
-	}
-
-	if !vars.NoDebugUrl[url] {
-		// 保存请求响应日志
-		log.Debug(fmt.Sprintf("Request URL: %s [GET]\nRequest Headers: %v\nResponseCode: %d\nResponse: %s",
-			req.URL.String(),
-			req.Header,
-			resp.StatusCode,
-			string(result)))
 	}
 
 	return result, resp.StatusCode, nil
@@ -100,9 +100,12 @@ func (c *Client) Post(url string, formData string, headers map[string]string) ([
 		req.Header.Set(key, value)
 	}
 
+	if req.URL.Scheme != "https" {
+		return nil, 0, errors.New("只允许 HTTPS 请求")
+	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, errors.New("HTTPS 请求失败，请检查网络、证书或重定向")
 	}
 	defer resp.Body.Close()
 
@@ -111,21 +114,14 @@ func (c *Client) Post(url string, formData string, headers map[string]string) ([
 		return nil, 0, err
 	}
 
-	if !vars.NoDebugUrl[url] {
-		// 保存请求响应日志
-		log.Debug(fmt.Sprintf("Request URL: %s [POST]\nRequest Headers: %v\nRequest Body: %s\nResponseCode: %d\nResponse: %s",
-			req.URL.String(),
-			req.Header,
-			formData,
-			resp.StatusCode,
-			string(result)))
-	}
-
 	return result, resp.StatusCode, nil
 }
 
 // SaveCookies 保存cookies
 func (c *Client) SaveCookies(cfg *config.Config) error {
+	if cfg.Cookies.Enabled != "1" {
+		return nil
+	}
 	urlStr := "https://newjw.hdu.edu.cn/jwglxt"
 	parsedURL, err := url.Parse(urlStr)
 	if err != nil {

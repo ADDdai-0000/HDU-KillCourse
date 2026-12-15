@@ -11,7 +11,6 @@ import (
 	"github.com/cr4n5/HDU-KillCourse/log"
 	"github.com/cr4n5/HDU-KillCourse/pkg/course"
 	"github.com/cr4n5/HDU-KillCourse/pkg/login"
-	"github.com/cr4n5/HDU-KillCourse/pkg/version"
 	"github.com/cr4n5/HDU-KillCourse/pkg/web"
 	"github.com/cr4n5/HDU-KillCourse/vars"
 )
@@ -22,30 +21,54 @@ var channel = make(chan string)
 func main() {
 	// 用于结束程序
 	defer func() {
-		fmt.Println("Press Enter to exit...")
+		fmt.Println("按回车退出。")
 		fmt.Scanln()
 	}()
 	ctx := context.Background()
 
 	vars.ShowPortal()
 
-	// 检查版本更新
-	go version.VersionUpdate()
-
-	// 启动web服务器编辑配置
-	go web.StartWebServer()
-	log.Info("按下Enter继续，或在web界面编辑配置文件...")
-	fmt.Scanln()
-
-	// 读取配置文件
-	log.Info("开始读取配置文件...")
-	cfg, err := config.InitCfg()
+	cfg, err := config.Unlock()
 	if err != nil {
-		log.Error("读取配置文件失败: ", err)
+		log.Error(err)
 		return
 	}
-	log.Info("读取配置文件成功")
-	log.Info(log.ErrorColor("Notice！: 读取配置文件后，如果配置文件有修改，请重启程序"))
+	var choice string
+	fmt.Print("输入 E 编辑本机配置，按回车跳过编辑：")
+	fmt.Scanln(&choice)
+	if choice == "E" || choice == "e" {
+		if err = web.Edit(cfg); err != nil {
+			log.Error(err)
+			return
+		}
+	} else if choice != "" {
+		return
+	}
+	if err = cfg.Validate(); err != nil {
+		log.Error(err)
+		return
+	}
+	for _, name := range cfg.Course.Keys() {
+		op, _ := cfg.Course.Get(name)
+		action := "选课"
+		if op == "0" {
+			action = "退课"
+		}
+		if cfg.WaitCourse.Enabled == "1" {
+			if op == "0" {
+				action = "跳过"
+			} else {
+				action = "蹲课"
+			}
+		}
+		fmt.Printf("%s  %q\n", action, name)
+	}
+	fmt.Print("输入 Y 确认登录并执行配置中的选退课操作，其他输入退出：")
+	choice = ""
+	fmt.Scanln(&choice)
+	if choice != "Y" && choice != "y" {
+		return
+	}
 
 	// 登录
 	log.Info("开始登录...")

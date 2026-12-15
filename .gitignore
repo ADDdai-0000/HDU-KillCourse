@@ -20,3 +20,6 @@ HDU-KillCourse.exe
 
 # excel文件忽略
 *.xlsx
+/HDU-KillCourse
+.hdu-config-*
+.local/

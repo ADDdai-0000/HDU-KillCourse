@@ -98,9 +98,9 @@ func SelectCourse(c *client.Client, JxbIds string, KchId string, Kklxdm string, 
 	if result.Flag == "1" {
 		log.Info("选课成功")
 	} else if result.Flag == "0" {
-		log.Error("选课失败: ", result.Msg)
+		log.Error("选课失败，请到教务系统核对结果")
 	} else {
-		log.Error("选课失败: 人数可能已满", result)
+		log.Error("选课失败: 人数可能已满")
 	}
 
 	return nil
@@ -125,7 +125,7 @@ func CancelCourse(c *client.Client, JxbIds string, KchId string, XueNian string,
 	if result == "\"1\"" {
 		log.Info("退课成功(可能？)")
 	} else {
-		log.Error("退课失败：", result)
+		log.Error("退课失败，请到教务系统核对结果")
 	}
 
 	return nil
