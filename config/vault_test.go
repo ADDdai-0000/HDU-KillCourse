@@ -57,3 +57,54 @@ func TestEncryptedMigration(t *testing.T) {
 		t.Fatal("modified ciphertext accepted")
 	}
 }
+
+func TestPassphrasePolicy(t *testing.T) {
+	for _, v := range []string{"       short         ", "12345678901234567890", "abcdefghijABCDEFGHIJ", "abcdefghijklmnopqrst", "重复重复重复重复重复重复重复重复重复重复"} {
+		if checkNewPassphrase([]byte(v)) == nil {
+			t.Error("accepted weak pattern")
+		}
+	}
+	if err := checkNewPassphrase([]byte("orchid street lake cloud 52")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRotateLegacyPassphrase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	old := []byte("short-legacy")
+	cfg, err := openConfig(path, nil, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.CasLogin.Password = "dummy-account-value"
+	if err = SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = openConfig(path, raw, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	salt := cfg.vault.salt
+	pass := []byte("new test passphrase with 25 chars")
+	if err = cfg.rekey(pass); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(salt, cfg.vault.salt) {
+		t.Fatal("salt reused")
+	}
+	if _, err = openConfig(path, raw, old); err == nil {
+		t.Fatal("old password still works")
+	}
+	restored, err := openConfig(path, raw, pass)
+	if err != nil || restored.CasLogin != cfg.CasLogin {
+		t.Fatal("lost accounts after rotation", err)
+	}
+}

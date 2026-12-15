@@ -34,8 +34,16 @@ func main() {
 		return
 	}
 	var choice string
-	fmt.Print("输入 E 编辑本机配置，按回车跳过编辑：")
+	fmt.Print("输入 E 编辑本机配置，输入 P 更换本地口令并退出，按回车跳过编辑：")
 	fmt.Scanln(&choice)
+	if choice == "P" || choice == "p" {
+		if err = cfg.ChangePassphrase(); err != nil {
+			log.Error(err)
+			return
+		}
+		fmt.Println("已用新口令重新加密本地配置。")
+		return
+	}
 	if choice == "E" || choice == "e" {
 		if err = web.Edit(cfg); err != nil {
 			log.Error(err)

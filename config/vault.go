@@ -26,19 +26,7 @@ type vault struct {
 	cipher.AEAD
 }
 
-func openConfig(path string, raw, pass []byte) (*Config, error) {
-	encrypted := bytes.HasPrefix(raw, []byte(magic))
-	salt := make([]byte, saltSize)
-	if encrypted {
-		raw = raw[len(magic):]
-		if len(raw) < saltSize {
-			return nil, errors.New("加密配置不完整")
-		}
-		copy(salt, raw[:saltSize])
-		raw = raw[saltSize:]
-	} else if _, err := rand.Read(salt); err != nil {
-		return nil, err
-	}
+func deriveVault(path string, salt, pass []byte) (*vault, error) {
 	key, err := scrypt.Key(pass, salt, 1<<17, 8, 1, 32)
 	if err != nil {
 		return nil, err
@@ -52,12 +40,32 @@ func openConfig(path string, raw, pass []byte) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return &vault{path, salt, aead}, nil
+}
+
+func openConfig(path string, raw, pass []byte) (*Config, error) {
+	encrypted := bytes.HasPrefix(raw, []byte(magic))
+	salt := make([]byte, saltSize)
 	if encrypted {
-		n := aead.NonceSize()
-		if len(raw) < n+aead.Overhead() {
+		raw = raw[len(magic):]
+		if len(raw) < saltSize {
 			return nil, errors.New("加密配置不完整")
 		}
-		raw, err = aead.Open(nil, raw[:n], raw[n:], []byte(magic))
+		copy(salt, raw[:saltSize])
+		raw = raw[saltSize:]
+	} else if _, err := rand.Read(salt); err != nil {
+		return nil, err
+	}
+	v, err := deriveVault(path, salt, pass)
+	if err != nil {
+		return nil, err
+	}
+	if encrypted {
+		n := v.NonceSize()
+		if len(raw) < n+v.Overhead() {
+			return nil, errors.New("加密配置不完整")
+		}
+		raw, err = v.Open(nil, raw[:n], raw[n:], []byte(magic))
 		if err != nil {
 			return nil, errors.New("解锁失败，请检查口令和配置文件")
 		}
@@ -69,8 +77,93 @@ func openConfig(path string, raw, pass []byte) (*Config, error) {
 	if json.Unmarshal(raw, &cfg) != nil || cfg.Course == nil {
 		return nil, errors.New("配置格式错误，请检查文件")
 	}
-	cfg.vault = &vault{path, salt, aead}
+	cfg.vault = v
 	return &cfg, nil
+}
+
+const minPassphrase = 20
+
+func checkNewPassphrase(pass []byte) error {
+	p := bytes.TrimSpace(pass)
+	if !utf8.Valid(p) || utf8.RuneCount(p) < minPassphrase {
+		return fmt.Errorf("口令至少需要 %d 个字符，首尾空白不计入长度", minPassphrase)
+	}
+	folded := bytes.ToLower(p)
+	defer clear(folded)
+	for _, seq := range []string{"0123456789", "9876543210", "abcdefghijklmnopqrstuvwxyz", "zyxwvutsrqponmlkjihgfedcba", "qwertyuiopasdfghjklzxcvbnm"} {
+		if bytes.Contains([]byte(seq+seq), folded) {
+			return errors.New("请避免连续数字、字母或键盘顺序")
+		}
+	}
+	// Reject short patterns even if the final repetition is incomplete.
+	for n := 1; n <= len(folded)/2 && n <= 40; n++ {
+		if bytes.Equal(folded[n:], folded[:len(folded)-n]) && utf8.RuneCount(folded[:n]) <= 10 {
+			return errors.New("请避免重复相同的短词或字符")
+		}
+	}
+	return nil
+}
+
+func prompt(label string) ([]byte, error) {
+	fmt.Print(label)
+	p, err := term.ReadPassword(int(os.Stdin.Fd()))
+	fmt.Println()
+	if err != nil {
+		clear(p)
+		return nil, errors.New("请在交互式终端输入口令")
+	}
+	return p, nil
+}
+
+func readPassphrase(create bool) ([]byte, error) {
+	if !create {
+		return prompt("输入本地解锁口令：")
+	}
+	pass, err := prompt(fmt.Sprintf("设置独立的本地口令（至少 %d 个字符，建议用密码管理器生成 24 位随机口令，勿使用学校密码）：", minPassphrase))
+	if err != nil {
+		return nil, err
+	}
+	if err = checkNewPassphrase(pass); err != nil {
+		clear(pass)
+		return nil, err
+	}
+	again, err := prompt("再次输入口令：")
+	defer clear(again)
+	if err != nil || !bytes.Equal(pass, again) {
+		clear(pass)
+		return nil, errors.New("两次口令不一致")
+	}
+	return pass, nil
+}
+
+func (cfg *Config) ChangePassphrase() error {
+	pass, err := readPassphrase(true)
+	if err != nil {
+		return err
+	}
+	defer clear(pass)
+	return cfg.rekey(pass)
+}
+
+func (cfg *Config) rekey(pass []byte) error {
+	if cfg.vault == nil {
+		return errors.New("配置尚未解锁")
+	}
+	salt := make([]byte, saltSize)
+	if _, err := rand.Read(salt); err != nil {
+		return err
+	}
+	next := *cfg
+	v, err := deriveVault(cfg.vault.path, salt, pass)
+	if err != nil {
+		return err
+	}
+	next.vault = v
+	if err = SaveConfig(&next); err != nil {
+		return err
+	}
+	cfg.vault = v
+	return nil
 }
 
 func Unlock() (*Config, error) {
@@ -88,31 +181,11 @@ func Unlock() (*Config, error) {
 			return nil, errors.New("已取消，原文件未更改")
 		}
 	}
-	prompt := func(label string) ([]byte, error) {
-		fmt.Print(label)
-		p, err := term.ReadPassword(int(os.Stdin.Fd()))
-		fmt.Println()
-		return p, err
-	}
-	label := "输入本地解锁口令："
-	if create {
-		label = "设置独立的本地口令（至少 12 个字符，遗忘后无法恢复，请勿使用学校密码）："
-	}
-	pass, err := prompt(label)
+	pass, err := readPassphrase(create)
 	if err != nil {
-		return nil, errors.New("请在交互式终端输入口令")
+		return nil, err
 	}
 	defer clear(pass)
-	if create {
-		if utf8.RuneCount(pass) < 12 {
-			return nil, errors.New("口令长度不足")
-		}
-		again, err := prompt("再次输入口令：")
-		defer clear(again)
-		if err != nil || !bytes.Equal(pass, again) {
-			return nil, errors.New("两次口令不一致")
-		}
-	}
 	cfg, err := openConfig(path, raw, pass)
 	if err != nil {
 		return nil, err
